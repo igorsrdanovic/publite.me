@@ -1,7 +1,7 @@
 import base64
 import json
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import cryptography.hazmat.primitives.asymmetric.ed25519 as ed25519
 from cryptography.exceptions import InvalidSignature
@@ -14,6 +14,11 @@ from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, T
 from sqlalchemy.orm import relationship
 
 from app.database import Base
+
+
+def utc_now():
+    """Helper function to get current UTC time with timezone awareness"""
+    return datetime.now(timezone.utc)
 
 
 class User(Base):
@@ -37,8 +42,8 @@ class Post(Base):
     is_published = Column(Boolean, default=False)
     is_page = Column(Boolean, default=False)
     published_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     # SEO fields
     meta_description = Column(String(160), default="")
@@ -101,7 +106,7 @@ class Comment(Base):
     quoted_comment_blog_url = Column(String, nullable=True)
     verified = Column(Boolean, default=False)
     verification_token = Column(String, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
 
     post = relationship("Post", back_populates="comments")
 
@@ -117,19 +122,19 @@ class Session(Base):
     id = Column(Integer, primary_key=True, index=True)
     session_id = Column(String, unique=True, index=True, nullable=False)
     data = Column(String, nullable=False, default="{}")  # JSON string
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
     expires_at = Column(DateTime, nullable=False)
 
     @property
     def is_expired(self) -> bool:
-        return datetime.utcnow() > self.expires_at
+        return datetime.now(timezone.utc) > self.expires_at
 
     @classmethod
     def create(cls, expire_hours: int = 24) -> "Session":
         """Create a new session"""
         return cls(
             session_id=secrets.token_urlsafe(32),
-            expires_at=datetime.utcnow() + timedelta(hours=expire_hours),
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=expire_hours),
         )
 
     def get_data(self) -> dict:
@@ -142,7 +147,7 @@ class Session(Base):
 
     def refresh(self, expire_hours: int = 24) -> None:
         """Refresh session expiration"""
-        self.expires_at = datetime.utcnow() + timedelta(hours=expire_hours)
+        self.expires_at = datetime.now(timezone.utc) + timedelta(hours=expire_hours)
 
 
 class Media(Base):
@@ -156,6 +161,6 @@ class Media(Base):
     mime_type = Column(String)
     width = Column(Integer, nullable=True)  # For images
     height = Column(Integer, nullable=True)  # For images
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
     thumbnail_path = Column(String, nullable=True)
     medium_path = Column(String, nullable=True)

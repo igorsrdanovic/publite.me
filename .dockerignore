@@ -1,9 +1,75 @@
-fly.toml
-.git/
-__pycache__/
-.envrc
-.venv/
-data/
-media/
-.env
+# Git
+.git
+.gitignore
+.github
+
+# Python
+__pycache__
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info
+dist
+build
+.venv
+venv
+ENV
+env
+
+# Testing
 .pytest_cache
+.coverage
+htmlcov
+.tox
+.mypy_cache
+*.pyc
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+*~
+
+# Documentation
+*.md
+!README.md
+docs/
+screenshots/
+
+# Development
+.pre-commit-config.yaml
+.flake8
+.editorconfig
+mypy.ini
+pyproject.toml
+requirements-dev.txt
+
+# Data
+data/
+*.db
+*.sqlite
+media/
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker
+Dockerfile*
+docker-compose*.yml
+.dockerignore
+fly.toml
+
+# CI/CD
+.github
+
+# Other
+.env
+.env.*
+!.env.example
+.envrc

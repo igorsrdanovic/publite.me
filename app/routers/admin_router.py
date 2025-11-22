@@ -1,7 +1,7 @@
 import os
 import secrets
 import shutil
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 from typing import Optional
 
 from fastapi import (
@@ -160,7 +160,7 @@ async def login_submit(
     session = await get_session(request)
     session.set("user_id", user.id)
     session.set("username", user.username)
-    session.set("logged_in_at", datetime.utcnow().isoformat())
+    session.set("logged_in_at", datetime.now(timezone.utc).isoformat())
 
     redirect_url = next if next else "/admin/dashboard"
     response = RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
@@ -246,7 +246,7 @@ async def create_post(
 
     # Set the published date to the current date if the post is published and no date is specified
     if is_published and not published_at:
-        published_at_datetime = datetime.utcnow()
+        published_at_datetime = datetime.now(timezone.utc)
     elif published_at.strip():
         date_obj = datetime.strptime(published_at, "%Y-%m-%d").date()
         published_at_datetime = datetime.combine(date_obj, time())
@@ -323,7 +323,7 @@ async def update_post(
 
     # Set the published date to the date the post was published if it was not specified
     if not post.is_published and is_published and not published_at:
-        published_at_datetime = datetime.utcnow()
+        published_at_datetime = datetime.now(timezone.utc)
     elif published_at.strip():
         date_obj = datetime.strptime(published_at, "%Y-%m-%d").date()
         published_at_datetime = datetime.combine(date_obj, time())

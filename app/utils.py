@@ -8,6 +8,8 @@ import cryptography.hazmat.primitives.asymmetric.ed25519 as ed25519
 import markdown
 from cryptography.hazmat.primitives import serialization
 
+from app.cache import markdown_cache
+
 
 def slugify(text: str) -> str:
     """
@@ -21,10 +23,28 @@ def slugify(text: str) -> str:
     return text
 
 
-def markdown_to_html(markdown_text: str) -> str:
+def markdown_to_html(markdown_text: str, use_cache: bool = True) -> str:
     """
-    Convert markdown text to HTML.
+    Convert markdown text to HTML with optional caching.
+
+    Args:
+        markdown_text: The markdown text to convert
+        use_cache: Whether to use caching (default: True)
+
+    Returns:
+        HTML string
     """
+    if not markdown_text:
+        return ""
+
+    # Generate cache key from markdown content
+    if use_cache:
+        cache_key = f"md_{hashlib.md5(markdown_text.encode()).hexdigest()}"
+        cached_html = markdown_cache.get(cache_key)
+        if cached_html is not None:
+            return cached_html
+
+    # Convert markdown to HTML
     html = markdown.markdown(
         markdown_text,
         extensions=[
@@ -33,6 +53,11 @@ def markdown_to_html(markdown_text: str) -> str:
             "markdown.extensions.codehilite",
         ],
     )
+
+    # Cache the result
+    if use_cache:
+        markdown_cache.set(cache_key, html)
+
     return html
 
 

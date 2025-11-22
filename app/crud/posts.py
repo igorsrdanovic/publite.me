@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional
 
 from sqlalchemy.orm import Session
@@ -87,7 +87,7 @@ def update_post(db: Session, post_id: int, post_update) -> Optional[Post]:
     # If markdown content is updated, regenerate HTML content
     if "markdown_content" in update_data:
         update_data["content"] = utils.markdown_to_html(update_data["markdown_content"])
-        update_data["updated_at"] = datetime.utcnow()
+        update_data["updated_at"] = datetime.now(timezone.utc)
 
     for key, value in update_data.items():
         setattr(db_post, key, value)

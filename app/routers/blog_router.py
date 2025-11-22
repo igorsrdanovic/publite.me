@@ -2,7 +2,7 @@ import base64
 import json
 import secrets
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 import requests
@@ -50,7 +50,7 @@ async def rss_feed(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="RSS feed not enabled")
 
     all_posts = posts.get_posts(db, published_only=True, include_pages=False)
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     return request.state.templates.TemplateResponse(
         "blog/rss.xml",
         {

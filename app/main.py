@@ -6,6 +6,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from sqlalchemy.exc import SQLAlchemyError
 
 from alembic import command
 from alembic.config import Config
@@ -13,9 +14,16 @@ from app import utils
 from app.auth import SECRET_KEY
 from app.crud import settings
 from app.database import get_db
+from app.logging_config import get_logger, setup_logging
+from app.middleware.rate_limit import RateLimitMiddleware
 from app.middleware.static_cache import CacheableStaticFiles
 from app.routers import admin_router, blog_router, import_router, media_router
 from app.session import get_session
+
+# Setup logging
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
+setup_logging(LOG_LEVEL)
+logger = get_logger(__name__)
 
 
 def run_migrations():
@@ -25,11 +33,16 @@ def run_migrations():
 
 @asynccontextmanager
 async def lifespan(app_: FastAPI):
-    print("Starting up...")
-    print("run alembic upgrade head...")
-    run_migrations()
+    logger.info("Application starting up...")
+    logger.info("Running database migrations...")
+    try:
+        run_migrations()
+        logger.info("Database migrations completed successfully")
+    except Exception as e:
+        logger.error(f"Failed to run migrations: {e}")
+        raise
     yield
-    print("Shutting down...")
+    logger.info("Application shutting down...")
 
 
 app = FastAPI(
@@ -47,7 +60,10 @@ os.makedirs(f"{MEDIA_ROOT}/original", exist_ok=True)
 os.makedirs(f"{MEDIA_ROOT}/thumbnails", exist_ok=True)
 os.makedirs(f"{MEDIA_ROOT}/medium", exist_ok=True)
 
+# Add middleware (order matters: first added = outermost layer)
+app.add_middleware(RateLimitMiddleware, requests_per_minute=60)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
+
 app.mount("/static", CacheableStaticFiles(directory=STATIC_ROOT), name="static")
 app.mount("/media", CacheableStaticFiles(directory=MEDIA_ROOT), name="media")
 
@@ -59,8 +75,32 @@ app.include_router(import_router.router)
 app.include_router(media_router.router)
 
 
+@app.get("/health")
+async def health_check():
+    """Health check endpoint for container orchestration and monitoring"""
+    return {"status": "healthy", "service": "publite.me"}
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    """Add security headers to all responses"""
+    response = await call_next(request)
+
+    # Security headers
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers[
+        "Permissions-Policy"
+    ] = "geolocation=(), microphone=(), camera=()"
+
+    return response
+
+
 @app.middleware("http")
 async def add_settings_and_session(request: Request, call_next):
+    """Add settings and session to request state"""
     request.state.templates = templates
     db = next(get_db())
     try:
@@ -72,10 +112,16 @@ async def add_settings_and_session(request: Request, call_next):
             session.save(response)
 
         return response
-    except Exception as e:
+    except SQLAlchemyError as e:
+        logger.error(f"Database error in middleware: {e}")
         request.state.settings = None
-        print(f"Request error: {e}")
-        return await call_next(request)
+        response = await call_next(request)
+        return response
+    except Exception as e:
+        logger.error(f"Unexpected error in middleware: {e}", exc_info=True)
+        request.state.settings = None
+        response = await call_next(request)
+        return response
     finally:
         db.close()
 
@@ -130,28 +176,42 @@ async def csrf_middleware(request: Request, call_next):
 
 @app.middleware("http")
 async def set_csp_header(request: Request, call_next):
+    """Set Content Security Policy headers"""
     nonce = utils.generate_csrf_token()
     request.state.csp_nonce = nonce
 
     response = await call_next(request)
 
-    csp = "child-src 'self'; "
+    # Comprehensive CSP policy
+    csp_directives = [
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-inline'",  # unsafe-inline needed for some inline scripts
+        "style-src 'self' 'unsafe-inline'",  # unsafe-inline needed for inline styles
+        "img-src 'self' data: https:",
+        "font-src 'self' data:",
+        "connect-src 'self'",
+        "frame-ancestors 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+    ]
+    csp = "; ".join(csp_directives)
 
     response.headers["Content-Security-Policy"] = csp
-
-    report_to = {
-        "group": "csp-endpoint",
-        "max_age": 10886400,
-        "endpoints": [{"url": "/csp-report"}],
-    }
-    response.headers["Report-To"] = str(report_to)
 
     return response
 
 
 @app.exception_handler(404)
 async def custom_404_handler(request: Request, exc: Exception):
-    blog_settings = settings.get_settings(next(get_db()))
+    """Handle 404 errors with custom template"""
+    try:
+        db = next(get_db())
+        blog_settings = settings.get_settings(db)
+        db.close()
+    except Exception as e:
+        logger.error(f"Error loading settings for 404 page: {e}")
+        blog_settings = None
+
     return templates.TemplateResponse(
         "404.html",
         {"request": request, "settings": blog_settings},
@@ -161,21 +221,32 @@ async def custom_404_handler(request: Request, exc: Exception):
 
 @app.exception_handler(500)
 async def custom_500_handler(request: Request, exc: Exception):
+    """Handle 500 errors with custom template"""
+    logger.error(f"Internal server error: {exc}", exc_info=True)
+    try:
+        db = next(get_db())
+        blog_settings = settings.get_settings(db)
+        db.close()
+    except Exception as e:
+        logger.error(f"Error loading settings for 500 page: {e}")
+        blog_settings = None
+
     return templates.TemplateResponse(
         "catchall.html",
-        {"request": request, "settings": settings.get_settings(next(get_db()))},
+        {"request": request, "settings": blog_settings},
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
     )
 
 
 @app.post("/csp-report")
 async def csp_report(request: Request):
+    """Receive and log CSP violation reports"""
     try:
         report = await request.json()
-        print(f"CSP Violation: {report}")
+        logger.warning(f"CSP Violation: {report}")
         return JSONResponse(status_code=status.HTTP_204_NO_CONTENT)
     except Exception as e:
-        print(f"Error processing CSP report: {e}")
+        logger.error(f"Error processing CSP report: {e}")
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
             content={"detail": "Invalid CSP report"},

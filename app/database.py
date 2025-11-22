@@ -14,8 +14,15 @@ if db_dir:
 
 SQLALCHEMY_DATABASE_URL = f"sqlite:///{db_path}"
 
+# Configure connection pool for better performance
+# For SQLite: pool_size and max_overflow don't apply (single file access)
+# but we configure pool_pre_ping for connection health checks
 engine = create_engine(
-    SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False}
+    SQLALCHEMY_DATABASE_URL,
+    connect_args={"check_same_thread": False},
+    pool_pre_ping=True,  # Verify connections before using them
+    pool_recycle=3600,  # Recycle connections after 1 hour
+    echo=False,  # Set to True for SQL query logging (development only)
 )
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
